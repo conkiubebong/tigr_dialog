@@ -15,7 +15,8 @@ Set-Location $root
 # modules/ folder is already present; otherwise fall back to the sibling repo.
 $win32Path = ''
 if (-not (Test-Path (Join-Path $root 'modules\win32'))) {
-    $candidate = 'e:\github\tigr_win32'
+    $candidate = Join-Path (Split-Path -Parent $root) 'tigr_win32'
+    if (-not (Test-Path $candidate)) { $candidate = 'e:\github\tigr_win32' }
     if (Test-Path $candidate) {
         $win32Path = "--path $candidate"
     }
