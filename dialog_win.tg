@@ -1,7 +1,8 @@
 """File/folder open/save dialogs and message boxes for Windows.
 
 Uses GetOpenFileNameW / GetSaveFileNameW from comdlg32.dll, MessageBoxW from user32.dll, and
-SHBrowseForFolderW / SHGetPathFromIDListW from shell32.dll (folder picker).
+IFileOpenDialog (COM, through its vtable) as the folder picker, with SHBrowseForFolderW as the
+fallback when COM is unavailable.
 
 Both "/" and "\\" work in paths. On cancel each function returns "" or [].
 
@@ -45,6 +46,47 @@ def SHBrowseForFolderW(bi: int) -> int:
 def SHGetPathFromIDListW(pidl: int, pszPath: int) -> i32:
     pass
 
+@extern("C", dll="user32.dll")
+def GetActiveWindow() -> int:
+    pass
+
+@extern("C", dll="ole32.dll")
+def CoInitializeEx(reserved: int, flags: u32) -> i32:
+    pass
+
+@extern("C", dll="ole32.dll")
+def CoUninitialize() -> None:
+    pass
+
+@extern("C", dll="ole32.dll")
+def CoCreateInstance(clsid: int, outer: int, context: u32, iid: int, out_object: int) -> i32:
+    pass
+
+# one declaration per COM method signature; `code` is read from the object's vtable
+@extern("C", indirect=True)
+def _com_release(code: int, this: int) -> u32:
+    pass
+
+@extern("C", indirect=True)
+def _com_show(code: int, this: int, hwnd: int) -> i32:
+    pass
+
+@extern("C", indirect=True)
+def _com_set_u32(code: int, this: int, value: u32) -> i32:
+    pass
+
+@extern("C", indirect=True)
+def _com_set_text(code: int, this: int, text: list[u16]) -> i32:
+    pass
+
+@extern("C", indirect=True)
+def _com_get_ptr(code: int, this: int, out_value: int) -> i32:
+    pass
+
+@extern("C", indirect=True)
+def _com_display_name(code: int, this: int, form: u32, out_value: int) -> i32:
+    pass
+
 # ---------------------------------------------------------------- constants -
 
 # GetOpenFileName / GetSaveFileName flags
@@ -70,6 +112,20 @@ IDNO:     int = 7
 
 # BrowseForFolder flags
 BIF_RETURNONLYFSDIRS: int = 0x0001
+
+# IFileOpenDialog / IShellItem
+FOS_PICKFOLDERS:     int = 0x0020
+FOS_FORCEFILESYSTEM: int = 0x0040
+_SLOT_RELEASE: int = 2
+_SLOT_SHOW: int = 3
+_SLOT_SET_OPTIONS: int = 9
+_SLOT_GET_OPTIONS: int = 10
+_SLOT_SET_TITLE: int = 17
+_SLOT_GET_RESULT: int = 20
+_SLOT_DISPLAY_NAME: int = 5
+_SIGDN_FILESYSPATH: int = 0x80058000
+_CLSCTX_INPROC: int = 1
+_COINIT_APARTMENT: int = 2
 
 # OPENFILENAMEW size on Windows x64 (includes Vista+ pvReserved/dwReserved/FlagsEx)
 _OFN_SIZE: int = 152
@@ -260,12 +316,8 @@ def save_file(title: str = "Save", default_ext: str = "", filter: list[str] = []
     return path
 
 
-def open_folder(title: str = "Select Folder") -> str:
-    """Show a classic folder-browse dialog (SHBrowseForFolderW); return the path or "".
-
-    Shows the shell tree-view picker.  For a modern resizable dialog the caller
-    should call CoInitialize before this function and CoUninitialize after.
-    """
+def _open_folder_tree(title: str) -> str:
+    """The old tree-view picker (SHBrowseForFolderW); used when COM is unavailable."""
     title_block: int = 0
     if title != "":
         title_block = wide_block(title)
@@ -307,6 +359,85 @@ def open_folder(title: str = "Select Folder") -> str:
         mem.free(path_buf)
     return path
 
+
+def _method(this: int, slot: int) -> int:
+    """Code address of method `slot` of the COM object at `this`."""
+    return mem.read_u64(mem.read_u64(this) + slot * 8)
+
+
+def _release(this: int) -> None:
+    _com_release(_method(this, _SLOT_RELEASE), this)
+
+
+def _guid(data1: int, data2: int, data3: int, rest: list[int]) -> int:
+    """A 16-byte GUID block; free with mem.free."""
+    g: int = mem.alloc(16)
+    mem.write_u32(g, data1)
+    mem.write_u16(g + 4, data2)
+    mem.write_u16(g + 6, data3)
+    for i in range(8):
+        mem.write_u8(g + 8 + i, rest[i])
+    return g
+
+
+def _new_folder_dialog(title: str) -> int:
+    """An IFileOpenDialog set up to pick a file system folder, or 0. COM must be initialised."""
+    clsid: int = _guid(0xDC1C5A9C, 0xE88A, 0x4DDE, [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7])
+    iid: int = _guid(0xD57C7288, 0xD4AD, 0x4768, [0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60])
+    slot: int = mem.alloc(8)
+    mem.write_i64(slot, 0)
+    hr: i32 = CoCreateInstance(clsid, 0, u32(_CLSCTX_INPROC), iid, slot)
+    dlg: int = mem.read_u64(slot) if int(hr) >= 0 else 0
+    mem.free(clsid)
+    mem.free(iid)
+    if dlg == 0:
+        mem.free(slot)
+        return 0
+    mem.write_i64(slot, 0)
+    _com_get_ptr(_method(dlg, _SLOT_GET_OPTIONS), dlg, slot)
+    options: int = int(mem.read_u32(slot)) | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
+    mem.free(slot)
+    if int(_com_set_u32(_method(dlg, _SLOT_SET_OPTIONS), dlg, u32(options))) < 0:
+        _release(dlg)
+        return 0
+    if title != "":
+        _com_set_text(_method(dlg, _SLOT_SET_TITLE), dlg, title.encode_utf16z())
+    return dlg
+
+
+def _chosen_path(dlg: int) -> str:
+    """File system path of the item the user picked."""
+    slot: int = mem.alloc(8)
+    mem.write_i64(slot, 0)
+    path: str = ""
+    if int(_com_get_ptr(_method(dlg, _SLOT_GET_RESULT), dlg, slot)) >= 0:
+        item: int = mem.read_u64(slot)
+        mem.write_i64(slot, 0)
+        if int(_com_display_name(_method(item, _SLOT_DISPLAY_NAME), item, u32(_SIGDN_FILESYSPATH), slot)) >= 0:
+            text: int = mem.read_u64(slot)
+            path = from_block(text, _BUF_LEN)
+            CoTaskMemFree(text)
+        _release(item)
+    mem.free(slot)
+    return path
+
+
+def open_folder(title: str = "Select Folder") -> str:
+    """Show the Explorer-style folder picker (address bar and a path field that accepts a pasted
+    path), owned by the active window; return the folder, or "" on cancel."""
+    # S_OK and S_FALSE are paired with CoUninitialize; RPC_E_CHANGED_MODE (negative) is not
+    started: bool = int(CoInitializeEx(0, u32(_COINIT_APARTMENT))) >= 0
+    dlg: int = _new_folder_dialog(title)
+    path: str = ""
+    if dlg != 0:
+        if int(_com_show(_method(dlg, _SLOT_SHOW), dlg, GetActiveWindow())) >= 0:
+            path = _chosen_path(dlg)
+        _release(dlg)
+    else:
+        path = _open_folder_tree(title)
+    if started:
+        CoUninitialize()
+    return path
 
 def message(title: str, text: str, level: str = "info") -> str:
     """Show a message box; return "ok", "yes", "no", or "cancel".

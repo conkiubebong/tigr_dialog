@@ -68,7 +68,7 @@ def main() -> None:
 main()
 ```
 
-On Windows this is the classic tree-view folder picker.
+On Windows this is the Explorer-style picker (IFileOpenDialog): it has an address bar and a "Folder" field where a full path can be pasted, and it is owned by the program's active window. The old tree-view picker is used only if COM is unavailable.
 
 ## Filters
 

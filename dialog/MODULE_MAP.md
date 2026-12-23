@@ -6,7 +6,7 @@ Distribution `tigr_dialog` exposes two platform imports with identical public AP
 
 | Import | Platform | Capabilities |
 | --- | --- | --- |
-| `dialog_win` | Windows x64 | GetOpenFileNameW, GetSaveFileNameW, SHBrowseForFolderW, MessageBoxW |
+| `dialog_win` | Windows x64 | GetOpenFileNameW, GetSaveFileNameW, IFileOpenDialog (fallback SHBrowseForFolderW), MessageBoxW |
 | `dialog_linux` | Linux x64 | zenity (must be installed separately) |
 
 ## Public API (both imports)

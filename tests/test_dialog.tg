@@ -11,6 +11,10 @@ import mem
 import sys
 from win32.text import from_block
 from dialog_win import (
+    CoInitializeEx, CoUninitialize, _new_folder_dialog, _release, _method, _com_get_ptr,
+    _SLOT_GET_OPTIONS, FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM
+)
+from dialog_win import (
     _make_filter, _zero, _BUF_LEN,
     OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_ALLOWMULTISELECT, OFN_OVERWRITEPROMPT,
     MB_OK, MB_OKCANCEL, MB_YESNO,
@@ -168,6 +172,25 @@ def test_bif_struct_layout() -> None:
     mem.free(bi)
 
 
+# ---------------------------------------------------------------- folder dialog (not shown) ---
+
+def test_folder_dialog_object() -> None:
+    """The COM object behind open_folder: created, set to pick folders, released."""
+    CoInitializeEx(0, u32(2))
+    dlg: int = _new_folder_dialog("tigr_dialog test")
+    check(dlg != 0, "folder dialog: IFileOpenDialog created")
+    if dlg != 0:
+        slot: int = mem.alloc(8)
+        mem.write_i64(slot, 0)
+        _com_get_ptr(_method(dlg, _SLOT_GET_OPTIONS), dlg, slot)
+        options: int = int(mem.read_u32(slot))
+        check(options & FOS_PICKFOLDERS != 0, "folder dialog: picks folders")
+        check(options & FOS_FORCEFILESYSTEM != 0, "folder dialog: file system only")
+        mem.free(slot)
+        _release(dlg)
+    CoUninitialize()
+
+
 # ---------------------------------------------------------------- main ---
 
 def main() -> None:
@@ -176,6 +199,7 @@ def main() -> None:
     test_filter_two_pairs()
     test_ofn_struct_layout()
     test_bif_struct_layout()
+    test_folder_dialog_object()
     test_message_info()
     test_message_warning()
     test_message_error()
