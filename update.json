@@ -4,8 +4,16 @@
   "summary": "Native file open/save, folder picker and message box dialogs; Windows system dialogs and Linux zenity.",
   "domain": "ui-desktop",
   "use_when": "Show file pickers or message boxes from a script; for a full GUI use tigr_daomaiui.",
-  "keywords": ["dialog", "file picker", "open file", "save file", "message box", "folder", "zenity"],
-  "latest": "v0.2.0",
+  "keywords": [
+    "dialog",
+    "file picker",
+    "open file",
+    "save file",
+    "message box",
+    "folder",
+    "zenity"
+  ],
+  "latest": "v0.3.0",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dialog/releases/download/v0.1.0/tigr-dialog-v0.1.0.zip",
@@ -22,6 +30,15 @@
       "dependencies": {
         "tigr_posix": "v0.1.0",
         "tigr_win32": "v0.2.0"
+      }
+    },
+    "v0.3.0": {
+      "url": "https://github.com/conkiubebong/tigr_dialog/releases/download/v0.3.0/tigr_dialog-v0.3.0.zip",
+      "sha256": "abd20802e5ab3879c6718c99552006d4bf8afab4a60aeaa39519ae3f68228175",
+      "date": "2026-12-23",
+      "dependencies": {
+        "tigr_win32": "v0.2.0",
+        "tigr_posix": "v0.1.0"
       }
     }
   },
